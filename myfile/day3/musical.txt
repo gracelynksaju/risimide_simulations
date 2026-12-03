@@ -1,0 +1,134 @@
+#include "halo.h"
+
+/* PWM Registers */
+#define PWM_CH8_PERIOD   0x10400078
+#define PWM_CH8_ON_OFF   0x1040007C
+#define PWM_CH8_CTRL     0x10400070
+#define PWM_GLOBAL_CTRL  0x10400080
+
+/* RGB LED Controls */
+#define R_ON()   WRITE_REGISTER(0x10180400, 1)
+#define R_OFF()  WRITE_REGISTER(0x10180400, 0)
+#define G_ON()   WRITE_REGISTER(0x10180100, 1)
+#define G_OFF()  WRITE_REGISTER(0x10180100, 0)
+
+/* Jurassic Park ARR values @ 40 MHz timer clock (16-bit safe, Bb Major) */
+#define NOTE_E5    60675   // 659.25 Hz
+#define NOTE_F5    57269   // 698.46 Hz
+#define NOTE_G5    51021   // 783.99 Hz
+#define NOTE_A5    45455   // 880.00 Hz
+#define NOTE_AS5   42903   // 932.33 Hz (Bb5)
+#define NOTE_C6    38222   // 1046.50 Hz
+#define NOTE_D6    34052   // 1174.66 Hz
+#define NOTE_DS6   32141   // 1244.51 Hz (Eb6)
+#define NOTE_F6    28635   // 1396.91 Hz
+#define NOTE_REST  0
+
+/* Base eighth-note beat (Use 100 for RTL simulation, 220000 for real hardware) */
+#define BEAT_TIME  100
+
+static void pwm_init(void) {
+    WRITE_REGISTER(PWM_GLOBAL_CTRL, 0x01);
+    WRITE_REGISTER(PWM_CH8_PERIOD, NOTE_REST);
+    WRITE_REGISTER(PWM_CH8_ON_OFF, NOTE_REST);
+    WRITE_REGISTER(PWM_CH8_CTRL, 0x02);
+}
+
+static void gpio_init(void) {
+    /* Configure RGB and RYG LEDs */
+    WRITE_REGISTER(0x100C0000, 0x07);
+    WRITE_REGISTER(0x101C0000, 0x01C0);
+}
+
+static void play_note(unsigned int arr, unsigned int duration) {
+    if (arr == NOTE_REST) {
+        WRITE_REGISTER(PWM_CH8_PERIOD, NOTE_REST);
+        WRITE_REGISTER(PWM_CH8_ON_OFF, NOTE_REST);
+        delay_us(duration);
+        return;
+    }
+
+    WRITE_REGISTER(PWM_CH8_PERIOD, arr);
+    WRITE_REGISTER(PWM_CH8_ON_OFF, arr / 2);
+    delay_us((duration * 9) / 10);
+
+    /* Smooth legato pause so the melody flows like French horns */
+    WRITE_REGISTER(PWM_CH8_PERIOD, NOTE_REST);
+    WRITE_REGISTER(PWM_CH8_ON_OFF, NOTE_REST);
+    delay_us(duration / 10);
+}
+
+int fw_main(void) {
+    /* Jurassic Park Main Theme (Key of Bb Major) */
+    unsigned int melody[] = {
+        /* Phrase 1: Iconic opening motif */
+        NOTE_AS5, NOTE_A5,  NOTE_AS5,
+        NOTE_F5,  NOTE_DS6,
+
+        /* Phrase 2: Repeat opening motif */
+        NOTE_AS5, NOTE_A5,  NOTE_AS5,
+        NOTE_F5,  NOTE_DS6,
+
+        /* Phrase 3: Rising orchestral sweep */
+        NOTE_AS5, NOTE_A5,  NOTE_A5,  NOTE_AS5,
+        NOTE_F5,  NOTE_AS5, NOTE_G5,  NOTE_AS5,
+
+        /* Phrase 4: High majestic climax */
+        NOTE_C6,  NOTE_C6,  NOTE_DS6, NOTE_D6,
+        NOTE_AS5, NOTE_C6,  NOTE_A5,  NOTE_F5,
+        NOTE_AS5, NOTE_REST
+    };
+
+    /* Rhythm multipliers (1 = eighth note, 2 = quarter note, 4 = half note, 6 = dotted half) */
+    unsigned int rhythm[] = {
+        /* Phrase 1 */
+        1, 1, 4,
+        2, 4,
+
+        /* Phrase 2 */
+        1, 1, 4,
+        2, 4,
+
+        /* Phrase 3 */
+        1, 1, 2, 2,
+        2, 2, 4, 2,
+
+        /* Phrase 4 */
+        2, 4, 2, 4,
+        2, 4, 2, 4,
+        8, 4
+    };
+
+    int total_notes = 28;
+    int i;
+
+    pwm_init();
+    gpio_init();
+    G_OFF();
+    R_OFF();
+
+    while (1) {
+        for (i = 0; i < total_notes; i++) {
+            /* Alternate Red and Green LEDs gently with the melody */
+            if (melody[i] == NOTE_REST) {
+                R_OFF();
+                G_OFF();
+            } else if (i % 2 == 0) {
+                R_ON();
+                G_OFF();
+            } else {
+                R_OFF();
+                G_ON();
+            }
+
+            play_note(melody[i], BEAT_TIME * rhythm[i]);
+        }
+
+        /* Pause before looping */
+        R_OFF();
+        G_OFF();
+        delay_us(BEAT_TIME * 8);
+    }
+
+    return 0;
+}
