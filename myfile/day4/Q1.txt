@@ -1,0 +1,158 @@
+#include "halo.h"
+
+#define printf sim_printf
+extern int sim_printf(const char* fmt, ...);
+
+#define GPIO_DIR 0x40000000
+#define GPIO_INPUT 0x40000004
+#define GPIO_OUTPUT 0x40000008
+
+/* Set actual simulator calibration */
+#define STEPS_PER_MM 10.0f
+
+#define MAX_STEPS 100000
+
+#define ENABLE 0x01
+#define DIR_END 0x02
+#define STEP 0x04
+
+#define HOME_SENSOR 0x08
+#define END_SENSOR 0x10
+
+
+/* Generate one step pulse */
+void step_pulse(int direction)
+{
+    int output = ENABLE;
+
+    if (direction == 1)
+        output |= DIR_END;
+
+    WRITE_REGISTER(GPIO_OUTPUT, output);
+    delay_us(20);
+
+    WRITE_REGISTER(GPIO_OUTPUT, output | STEP);
+    delay_us(20);
+
+    WRITE_REGISTER(GPIO_OUTPUT, output);
+    delay_us(200);
+}
+
+
+/* Move toward HOME or END */
+int move_to_limit(int direction)
+{
+    int count = 0;
+    int sensor;
+
+    while (count < MAX_STEPS)
+    {
+        sensor = READ_REGISTER(GPIO_INPUT);
+
+        if (direction == 0 && (sensor & HOME_SENSOR))
+            return count;
+
+        if (direction == 1 && (sensor & END_SENSOR))
+            return count;
+
+        step_pulse(direction);
+        count++;
+    }
+
+    return -1;
+}
+
+
+/* Main firmware */
+void fw_main(void)
+{
+    int initial_steps;
+    int total_steps;
+    int q4_steps;
+
+    float initial_height;
+    float maximum_rise;
+    float q3_height;
+    float q5_height;
+
+    /* Configure GPIO */
+    WRITE_REGISTER(GPIO_DIR, 0x07);
+
+    WRITE_REGISTER(GPIO_OUTPUT, ENABLE);
+
+    printf("<t:i> <m:fw> Q1 PROGRAM STARTED\n");
+
+    /* Find HOME from initial position */
+
+    initial_steps = move_to_limit(0);
+
+    if (initial_steps < 0)
+    {
+        printf("<t:i> <m:fw> ERROR: HOME NOT FOUND\n");
+        WRITE_REGISTER(GPIO_OUTPUT, 0);
+
+        while (1)
+            delay_us(10);
+    }
+
+
+
+    total_steps = move_to_limit(1);
+
+    if (total_steps < 0)
+    {
+        printf("<t:i> <m:fw> ERROR: END NOT FOUND\n");
+        WRITE_REGISTER(GPIO_OUTPUT, 0);
+
+        while (1)
+            delay_us(10);
+    }
+
+    /* Calculate Q1 answers */
+
+    initial_height =
+        initial_steps / STEPS_PER_MM;
+
+    maximum_rise =
+        (total_steps - initial_steps) / STEPS_PER_MM;
+
+    q3_height =
+        (initial_steps - 5) / STEPS_PER_MM;
+
+    q4_steps =
+        (int)(10.0f * STEPS_PER_MM + 0.5f);
+
+    q5_height =
+        (total_steps - 5) / STEPS_PER_MM;
+
+
+    /* Display all answers */
+
+
+
+    printf("<t:i> <m:fw> initial height: %.2f mm\n",
+           initial_height);
+
+    printf("<t:i> <m:fw> remaining upward travel from initial position: %.2f mm\n",
+           maximum_rise);
+
+    printf("<t:i> <m:fw> Height after 5 initial position: %.2f mm\n",
+           q3_height);
+
+    printf("<t:i> <m:fw> Steps to raise the pen 10 mm from home: %d\n",
+           q4_steps);
+
+    printf("<t:i> <m:fw>  Height after 5  steps down from END: %.2f mm\n",
+           q5_height);
+
+
+
+    /* Disable motor */
+
+    WRITE_REGISTER(GPIO_OUTPUT, 0);
+
+    while (1)
+    {
+        delay_us(10);
+    }
+}
